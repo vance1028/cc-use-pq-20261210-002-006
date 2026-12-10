@@ -1,4 +1,4 @@
-const states = ['matched', 'diverged', 'not-observed'];
+const states = ['matched', 'diverged', 'not-observed', 'ambiguous'];
 const matchedStages = ['drive', 'settle', 'level-at-settle', 'finish', 'completion'];
 
 function stageCounts() {
@@ -42,7 +42,8 @@ function container(lane) {
     maximumStageDeltaNs: '0',
     stageDeltaSource: null,
     maximumLevelDeltaMm: 0,
-    unresolved: []
+    unresolved: [],
+    timingAmbiguities: []
   };
 }
 
@@ -64,14 +65,35 @@ export function summarizeLanes(comparison, baseline, candidate) {
       lane.envelope[name][state] = (lane.envelope[name][state] ?? 0) + 1;
     }
     if (cycle.verdict === 'inconclusive') {
+      const ambiguities = (cycle.ambiguities ?? []).map(item => ({
+        stage: item.stage,
+        reason: item.reason,
+        blocking: item.blocking ?? true,
+        possibleStates: item.possibleStates ?? [],
+        observations: item.observations ?? []
+      }));
       lane.unresolved.push({
         cycle: cycle.cycle,
         baseline: knownIssues(cycle.baselineIssues),
-        candidate: knownIssues(cycle.candidateIssues)
+        candidate: knownIssues(cycle.candidateIssues),
+        ambiguities
       });
+      for (const item of ambiguities) {
+        lane.timingAmbiguities.push({ cycle: cycle.cycle, ...item });
+      }
       continue;
     }
     knownDifferences(cycle, lane);
+    for (const item of cycle.ambiguities ?? []) {
+      lane.timingAmbiguities.push({
+        cycle: cycle.cycle,
+        stage: item.stage,
+        reason: item.reason,
+        blocking: item.blocking ?? false,
+        possibleStates: item.possibleStates ?? [],
+        observations: item.observations ?? []
+      });
+    }
     if (cycle.firstDifference !== null) {
       lane.firstDifferences.push({ cycle: cycle.cycle, stage: cycle.firstDifference });
     }

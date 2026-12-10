@@ -35,6 +35,7 @@ export function comparePair(input, baselineCapture, baselineImage, candidateCapt
     version: 1,
     campaign: plan.snapshot().campaign,
     plan: plan.digest,
+    clockErrorNs: plan.clockErrorNs.toString(),
     baseline,
     candidate,
     decision,
@@ -67,11 +68,22 @@ export function explain(report, name, seq) {
   const selected = sourceAt(side, seq);
   check(selected, 'record-not-found', '记录序号超出本次试验的证据范围');
   const mention = [];
+  const ambiguityMention = [];
   if (selected.scope === 'cycle') {
     const cycle = report.decision.cycles.find(row => row.lane === selected.lane && row.cycle === selected.cycle);
     for (const part of cycle.comparison) {
       if (part[`${name}Evidence`]?.seq === seq) {
         mention.push({ stage: part.stage, state: part.state });
+      }
+    }
+    for (const ambiguity of cycle.ambiguities ?? []) {
+      if ((ambiguity.observations ?? []).some(item => item.side === name && item.seq === seq)) {
+        ambiguityMention.push({
+          stage: ambiguity.stage,
+          reason: ambiguity.reason,
+          blocking: ambiguity.blocking ?? true,
+          possibleStates: ambiguity.possibleStates ?? []
+        });
       }
     }
   }
@@ -81,6 +93,7 @@ export function explain(report, name, seq) {
     capture: side.capture,
     build: side.image.build,
     ...selected,
-    decisionEvidence: mention
+    decisionEvidence: mention,
+    ambiguityEvidence: ambiguityMention
   };
 }

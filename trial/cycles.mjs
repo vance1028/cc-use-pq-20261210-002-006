@@ -1,5 +1,6 @@
 import { asHex } from '../contracts.mjs';
 import { cycleKey } from './plan.mjs';
+import { latencySpan, planLevelSelection } from '../timing/ordering.mjs';
 
 function track(context, reason, row = null) {
   context.issues.push({ reason, seq: row?.seq ?? null });
@@ -20,6 +21,9 @@ function observedRecord(row, image, plan) {
     type: row.type,
     rawTick: String(row.tick),
     atNs: row.ns === null ? null : String(row.ns),
+    loNs: row.loNs ?? null,
+    hiNs: row.hiNs ?? null,
+    uncertaintyNs: row.uncertaintyNs ?? '0',
     anchors: row.anchors,
     argument: row.argument,
     image: info ? { ...info, build: image.buildId, digest: image.digest, pc: asHex(row.pc) } : null,
@@ -64,6 +68,55 @@ function verifyOrder(context, ordered) {
       track(context, 'stage-order-uncertain', current);
     }
   }
+}
+
+function compactCandidate(row) {
+  return {
+    seq: row.seq,
+    source: row.source,
+    type: row.type,
+    atNs: row.atNs,
+    loNs: row.loNs,
+    hiNs: row.hiNs,
+    uncertaintyNs: row.uncertaintyNs,
+    argument: row.argument
+  };
+}
+
+// 汇总本周期在校时误差范围内的顺序分析：阶段延迟区间与稳定前水位候选集。
+function buildCycleTiming(observations, refs) {
+  const requestRow = refs.request ?? null;
+  const milestones = ['drive', 'settle', 'finish'].map(phase => {
+    const row = refs[phase] ?? null;
+    if (!row || row.atNs === null || !requestRow || requestRow.atNs === null) {
+      return { phase, seq: row?.seq ?? null, available: false };
+    }
+    const span = latencySpan(requestRow, row);
+    return {
+      phase,
+      seq: row.seq,
+      available: true,
+      ...span,
+      strictAfterRequest: BigInt(span.bestCaseNs) > 0n
+    };
+  });
+  const levelRows = observations.filter(row => row.type === 'level');
+  const selection = refs.settle ? planLevelSelection(levelRows, refs.settle) : null;
+  return {
+    declaredErrorNs: requestRow?.uncertaintyNs ?? '0',
+    requestSeq: requestRow?.seq ?? null,
+    milestones,
+    sampleSelection: selection ? {
+      settleSeq: selection.settleSeq,
+      centerSampleSeq: selection.centerSampleSeq,
+      candidateSeqs: selection.candidateSeqs,
+      candidates: selection.candidates.map(compactCandidate),
+      combinedUncertaintyNs: selection.combinedUncertaintyNs,
+      qMinNs: selection.qMinNs,
+      qMaxNs: selection.qMaxNs,
+      ambiguous: selection.ambiguous
+    } : null
+  };
 }
 
 function firstLossAtOrAfter(sorted, from) {
@@ -137,6 +190,7 @@ function buildCycle(spec, trace, losses, overlap) {
   if (settle && !level) {
     track(context, 'level-before-settle-missing', settle);
   }
+  const timing = buildCycleTiming(observations, { request, drive, settle, finish });
   return {
     ...context,
     state: context.issues.length ? 'uncertain' : cancel ? 'cancelled' : 'complete',
@@ -147,6 +201,7 @@ function buildCycle(spec, trace, losses, overlap) {
       finish: finish?.seq ?? null
     },
     sample: level?.seq ?? null,
+    timing,
     observations
   };
 }

@@ -27,7 +27,7 @@ function validateSegment(left, right, hz, plan) {
   return null;
 }
 
-function translated(record, segments) {
+function translated(record, segments, errorNs) {
   let low = 0;
   let high = segments.length;
   while (low < high) {
@@ -36,21 +36,31 @@ function translated(record, segments) {
     else high = mid;
   }
   const segment = segments[low];
+  const uncertainty = errorNs.toString();
   if (!segment || record.tick < segment.left.tick) {
-    return { ns: null, anchors: [], timingIssue: 'unbracketed' };
+    return { ns: null, loNs: null, hiNs: null, uncertaintyNs: uncertainty, anchors: [], timingIssue: 'unbracketed' };
   }
   const anchors = [segment.left.seq, segment.right.seq];
   if (segment.problem) {
-    return { ns: null, anchors, timingIssue: segment.problem };
+    return { ns: null, loNs: null, hiNs: null, uncertaintyNs: uncertainty, anchors, timingIssue: segment.problem };
   }
   const since = record.tick - segment.left.tick;
   const duration = segment.right.ns - segment.left.ns;
   const ticks = segment.right.tick - segment.left.tick;
-  return { ns: segment.left.ns + (since * duration + ticks / 2n) / ticks, anchors, timingIssue: null };
+  const center = segment.left.ns + (since * duration + ticks / 2n) / ticks;
+  return {
+    ns: center,
+    loNs: (center - errorNs).toString(),
+    hiNs: (center + errorNs).toString(),
+    uncertaintyNs: uncertainty,
+    anchors,
+    timingIssue: null
+  };
 }
 
 export function alignCapture(capture, plan) {
   check(capture.rate === plan.tickHz, 'scenario-mismatch', '采集频率与试验计划不同');
+  const errorNs = plan.clockErrorNs ?? 0n;
   const observed = [];
   const clocks = [];
   for (const name of clockNames) {
@@ -65,7 +75,7 @@ export function alignCapture(capture, plan) {
     const unsynced = [];
     for (const record of records) {
       if (record.type !== 'sync') {
-        const position = translated(record, segments);
+        const position = translated(record, segments, errorNs);
         if (position.timingIssue) {
           unsynced.push(record.seq);
         }
@@ -74,6 +84,7 @@ export function alignCapture(capture, plan) {
     }
     clocks.push({
       source: name,
+      errorNs: errorNs.toString(),
       anchors: anchors.map(anchor => ({ ...anchor, tick: String(anchor.tick), ns: String(anchor.ns) })),
       invalidSpans: segments.filter(item => item.problem).map(item => ({
         first: item.left.seq, last: item.right.seq, problem: item.problem

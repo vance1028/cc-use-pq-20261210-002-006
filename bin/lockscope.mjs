@@ -21,13 +21,15 @@ function runCompare([config, captureA, imageA, captureB, imageB, out]) {
   const trial = produceProof(plan, loadCapture(captureA), loadImage(imageA),
     loadCapture(captureB), loadImage(imageB));
   const save = archiveFile(out, trial.bytes, proofLimit);
-  return { campaign: trial.report.campaign, ...save, decision: trial.report.decision,
+  return { campaign: trial.report.campaign, clockErrorNs: trial.report.clockErrorNs,
+    ...save, decision: trial.report.decision,
     envelope: trial.report.envelope, lanes: trial.report.lanes };
 }
 
 function runVerify([file, expected]) {
   const { digest, report } = replayProof(loadFile(file, proofLimit), expected);
-  return { digest, campaign: report.campaign, decision: report.decision, envelope: report.envelope, lanes: report.lanes, verified: true };
+  return { digest, campaign: report.campaign, clockErrorNs: report.clockErrorNs,
+    decision: report.decision, envelope: report.envelope, lanes: report.lanes, verified: true };
 }
 
 function runExplain([file, expected, side, input]) {

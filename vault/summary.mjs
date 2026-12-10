@@ -34,7 +34,8 @@ function sideView(data, lane) {
     byIssue: countBy(unresolved, row => row.reason),
     unresolved,
     clocks: data.clocks.map(row => ({
-      source: row.source, unsynced: row.unsynced.length, invalidSpans: row.invalidSpans
+      source: row.source, errorNs: row.errorNs ?? '0',
+      unsynced: row.unsynced.length, invalidSpans: row.invalidSpans
     })),
     unmanaged: data.unmanaged.filter(row => lane === null || row.lane === lane)
       .map(row => ({ seq: row.seq, lane: row.lane, cycle: row.cycle, type: row.type }))

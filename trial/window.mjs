@@ -1,5 +1,6 @@
 import { check, difference } from '../contracts.mjs';
 import { cycleKey } from './plan.mjs';
+import { pairUncertaintyNs } from '../timing/ordering.mjs';
 
 function recorded(trial, side, lane, cycle) {
   const row = trial[side].cycles.find(candidate =>
@@ -15,7 +16,12 @@ function compareTime(left, right) {
   return delta < 0n ? -1 : delta > 0n ? 1 : left.seq - right.seq;
 }
 
-function traceRow(side, record, origin) {
+function traceRow(side, record, origin, originRecord) {
+  const relative = origin !== null && record.atNs !== null
+    ? BigInt(record.atNs) - origin : null;
+  // 相对请求时点的区间按相关性合成：同源时钟公共偏差相消，跨源才叠加两侧上界。
+  const relativeUncertainty = relative !== null && originRecord
+    ? pairUncertaintyNs(record, originRecord) : 0n;
   return {
     side,
     source: record.source,
@@ -23,8 +29,12 @@ function traceRow(side, record, origin) {
     type: record.type,
     atNs: record.atNs,
     rawTick: record.rawTick,
-    relativeNs: origin !== null && record.atNs !== null
-      ? String(BigInt(record.atNs) - origin) : null,
+    relativeNs: relative === null ? null : relative.toString(),
+    relativeLoNs: relative === null ? null : (relative - relativeUncertainty).toString(),
+    relativeHiNs: relative === null ? null : (relative + relativeUncertainty).toString(),
+    uncertaintyNs: record.uncertaintyNs ?? '0',
+    loNs: record.loNs ?? null,
+    hiNs: record.hiNs ?? null,
     argument: record.argument,
     attribution: record.image,
     reason: record.timingIssue ?? record.attributionIssue
@@ -35,13 +45,14 @@ function readSide(trial, side, lane, cycle, window) {
   const row = recorded(trial, side, lane, cycle);
   const clocks = new Map(trial[side].clocks.map(clock => [clock.source,
     new Map(clock.anchors.map(anchor => [anchor.seq, anchor]))]));
-  const rawStart = row.observations.find(record => record.seq === row.request)?.atNs ?? null;
+  const originRecord = row.observations.find(record => record.seq === row.request) ?? null;
+  const rawStart = originRecord?.atNs ?? null;
   const origin = rawStart === null ? null : BigInt(rawStart);
   const unknown = [];
   const events = [];
   const anchors = new Map();
   for (const record of row.observations) {
-    const item = traceRow(side, record, origin);
+    const item = traceRow(side, record, origin, originRecord);
     if (item.relativeNs === null) {
       unknown.push(item);
     } else {
@@ -65,7 +76,8 @@ function readSide(trial, side, lane, cycle, window) {
     events,
     unknown,
     anchors: [...anchors.values()].sort((a, b) => a.seq - b.seq),
-    issues: row.issues
+    issues: row.issues,
+    timing: row.timing ?? null
   };
 }
 
